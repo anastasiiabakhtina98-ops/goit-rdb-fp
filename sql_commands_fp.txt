@@ -1,0 +1,127 @@
+-- Крок 1: Створіть схему pandemic у базі даних за допомогою SQL-команди. Оберіть її як схему за замовчуванням за допомогою SQL-команди.
+
+CREATE SCHEMA pandemic;
+
+USE pandemic;
+
+-- Крок 2: Нормалізуйте таблицю infectious_cases до 3ї нормальної форми.
+
+SELECT COUNT(*) FROM infectious_cases; -- в сумі імпортовано 10521 рядків
+
+CREATE TABLE countries (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    entity VARCHAR(255) NOT NULL,
+    code VARCHAR(10)
+);                                     -- Створимо таблицю countries, де кожна країна буде записана лише один раз і отримає свій унікальний id (Primary Key).
+
+INSERT INTO countries (entity, code)
+SELECT DISTINCT Entity, Code
+FROM infectious_cases;                 -- перенесемо туди унікальні пари Країна-Код із нашої сирої таблиці.
+
+CREATE TABLE cases_normalized (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    country_id INT,
+    year INT,
+    number_yaws INT,
+    polio_cases INT,
+    cases_guinea_worm INT,
+    number_rabies DOUBLE,
+    number_malaria DOUBLE,
+    number_hiv DOUBLE,
+    number_tuberculosis DOUBLE,
+    number_smallpox INT,
+    number_cholera_cases INT,
+    FOREIGN KEY (country_id) REFERENCES countries(id)
+);                                     -- Створимо другу таблицю cases_normalized. Тут ми вже вкажемо правильні числові типи даних (INT та DOUBLE). Замість назви країни ми будемо зберігати лише її country_id (Foreign Key).
+
+INSERT INTO cases_normalized (
+    country_id, year, number_yaws, polio_cases, cases_guinea_worm, 
+    number_rabies, number_malaria, number_hiv, number_tuberculosis, 
+    number_smallpox, number_cholera_cases
+)
+SELECT 
+    c.id,
+    NULLIF(ic.Year, ''),
+    NULLIF(ic.Number_yaws, ''),
+    NULLIF(ic.polio_cases, ''),
+    NULLIF(ic.cases_guinea_worm, ''),
+    NULLIF(ic.Number_rabies, ''),
+    NULLIF(ic.Number_malaria, ''),
+    NULLIF(ic.Number_hiv, ''),
+    NULLIF(ic.Number_tuberculosis, ''),
+    NULLIF(ic.Number_smallpox, ''),
+    NULLIF(ic.Number_cholera_cases, '')
+FROM infectious_cases ic
+JOIN countries c ON ic.Entity = c.entity; -- Оскільки в сирій таблиці дані зберігаються як TEXT, порожні клітинки імпортувалися як порожні рядки ''. Тому використаємо функцію NULLIF(), яка перетворить порожні рядки '' на порожнє значення SQL — NULL.
+
+-- Крок 3: Для кожної унікальної комбінації Entity та Code або їх id порахуйте середнє, мінімальне, максимальне значення та суму для атрибута Number_rabies. Результат відсортуйте за порахованим середнім значенням у порядку спадання. Оберіть тільки 10 рядків для виведення на екран.
+
+SELECT 
+    c.entity,
+    c.code,
+    AVG(cn.number_rabies) AS avg_rabies,
+    MIN(cn.number_rabies) AS min_rabies,
+    MAX(cn.number_rabies) AS max_rabies,
+    SUM(cn.number_rabies) AS sum_rabies
+FROM cases_normalized cn
+JOIN countries c ON cn.country_id = c.id
+WHERE cn.number_rabies IS NOT NULL
+GROUP BY c.id, c.entity, c.code
+ORDER BY avg_rabies DESC
+LIMIT 10;
+
+-- Крок 4: Для оригінальної або нормованої таблиці для колонки Year побудуйте з використанням вбудованих SQL-функцій:
+-- атрибут, що створює дату першого січня відповідного року,
+-- атрибут, що дорівнює поточній даті,
+-- атрибут, що дорівнює різниці в роках двох вищезгаданих колонок.
+
+SELECT 
+    year,
+    MAKEDATE(year, 1) AS start_of_year_date,
+    
+    CURDATE() AS today_date,
+    
+    TIMESTAMPDIFF(YEAR, MAKEDATE(year, 1), CURDATE()) AS year_difference
+FROM cases_normalized;
+
+-- Крок 5: Побудуйте власну функцію.
+-- Створіть і використайте функцію, що будує такий же атрибут: функція має приймати на вхід значення року, а повертати різницю в роках між поточною датою та датою, створеною з атрибута року
+-- функцію, що рахує кількість захворювань за певний період. функція буде приймати два параметри: кількість захворювань на рік та довільний дільник
+
+DELIMITER //
+
+CREATE FUNCTION CalculateYearsPassed(input_year INT) 
+RETURNS INT
+DETERMINISTIC
+BEGIN
+    DECLARE years_diff INT;
+    
+    SET years_diff = TIMESTAMPDIFF(YEAR, MAKEDATE(input_year, 1), CURDATE());
+    
+    RETURN years_diff;
+END //
+
+DELIMITER ;                            -- створюємо функцію для дати
+
+SELECT 
+    year,
+    CalculateYearsPassed(year) AS years_passed
+FROM cases_normalized
+WHERE year IS NOT NULL;                -- використаємо функцію для дати
+
+DELIMITER //
+CREATE FUNCTION CalculateDiseaseAverage(cases DOUBLE, divisor INT) 
+RETURNS DOUBLE
+DETERMINISTIC
+BEGIN
+    -- Захист від ділення на нуль
+    IF divisor = 0 THEN
+        RETURN NULL;
+    END IF;
+    RETURN cases / divisor;
+END //
+DELIMITER ;                          -- створюємо функцію для захворювань
+
+SELECT year, number_rabies, CalculateDiseaseAverage(number_rabies, 12) AS rabies_per_month 
+FROM cases_normalized WHERE number_rabies IS NOT NULL;  -- використаємо функцію для захворювань
+
